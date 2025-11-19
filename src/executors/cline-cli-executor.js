@@ -139,7 +139,7 @@ class ClineCLIExecutor {
     return new Promise((resolve, reject) => {
       core.info('Executing Cline prompt...');
       
-      const clineProcess = spawn('bash', ['-c', `cline -y "${promptContent}" --mode act ${this.clineAddress} -F json | sed -n '/^{/,$p' | jq -r 'select(.say == "completion_result") | .text' | sed 's/\\\\n/\\n/g'`], {
+      const clineProcess = spawn('bash', ['-c', `cline -y "${promptContent}" --mode act --address ${this.clineAddress} -F json | sed -n '/^{/,$p' | jq -r 'select(.say == "completion_result") | .text' | sed 's/\\\\n/\\n/g'`], {
         stdio: 'pipe',
         env: { ...process.env }
       });
