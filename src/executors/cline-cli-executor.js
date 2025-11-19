@@ -43,7 +43,7 @@ class ClineCLIExecutor {
    */
   async testCLIAvailable() {
     return new Promise((resolve, reject) => {
-      const testProcess = spawn('cline', ['--version'], { stdio: 'pipe' });
+      const testProcess = spawn('cline', ['version'], { stdio: 'pipe' });
       
       testProcess.on('close', (code) => {
         if (code === 0) {
