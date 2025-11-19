@@ -117,11 +117,24 @@ class ClineCLIExecutor {
         '-v'
       ], { stdio: 'pipe' });
 
+      let configOutput = '';
+      let configError = '';
+
+      configProcess.stdout.on('data', (data) => {
+        configOutput += data.toString();
+      });
+
+      configProcess.stderr.on('data', (data) => {
+        configError += data.toString();
+      });
+
       configProcess.on('close', (code) => {
         if (code === 0) {
           core.info('Cline API key configured successfully');
+          core.debug(`Config output: ${configOutput}`);
           resolve();
         } else {
+          core.error(`Config stderr: ${configError}`);
           reject(new Error(`Failed to configure Cline API key, exit code: ${code}`));
         }
       });
@@ -141,7 +154,7 @@ class ClineCLIExecutor {
       
       const clineProcess = spawn('bash', ['-c', `cline -y "${promptContent}" --mode act --address ${this.clineAddress} -F json | sed -n '/^{/,$p' | jq -r 'select(.say == "completion_result") | .text' | sed 's/\\\\n/\\n/g'`], {
         stdio: 'pipe',
-        env: { ...process.env }
+        env: { ...process.env, TERM: 'dumb' }
       });
 
       let output = '';
