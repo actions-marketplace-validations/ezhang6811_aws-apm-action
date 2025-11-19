@@ -152,7 +152,15 @@ class ClineCLIExecutor {
     return new Promise((resolve, reject) => {
       core.info('Executing Cline prompt...');
       
-      const clineProcess = spawn('bash', ['-c', `cline -y "${promptContent}" --mode act --address ${this.clineAddress} -F json | sed -n '/^{/,$p' | jq -r 'select(.say == "completion_result") | .text' | sed 's/\\\\n/\\n/g'`], {
+      const command = `cline -y "${promptContent}" --mode act --address ${this.clineAddress} -F json`;
+      core.info(`Running command: ${command}`);
+      
+      const clineProcess = spawn('cline', [
+        '-y', promptContent,
+        '--mode', 'act',
+        '--address', this.clineAddress,
+        '-F', 'json'
+      ], {
         stdio: 'pipe',
         env: { ...process.env, TERM: 'dumb' }
       });
@@ -160,18 +168,31 @@ class ClineCLIExecutor {
       let output = '';
       let errorOutput = '';
 
+      // Add timeout to prevent hanging
+      const timeout = setTimeout(() => {
+        core.warning('Cline process timed out after 2 minutes');
+        clineProcess.kill('SIGTERM');
+        reject(new Error('Cline process timed out'));
+      }, 120000); // 2 minutes
+
       clineProcess.stdout.on('data', (data) => {
-        output += data.toString();
+        const chunk = data.toString();
+        core.info(`Cline stdout: ${chunk}`);
+        output += chunk;
       });
 
       clineProcess.stderr.on('data', (data) => {
-        errorOutput += data.toString();
+        const chunk = data.toString();
+        core.info(`Cline stderr: ${chunk}`);
+        errorOutput += chunk;
       });
 
       clineProcess.on('close', (code) => {
+        clearTimeout(timeout);
         if (code === 0) {
           core.info('Cline CLI completed successfully');
-          const result = this.parseOutput(output.trim());
+          // Parse JSON output for completion_result
+          const result = this.parseJSONOutput(output.trim());
           resolve(result);
         } else {
           core.error(`Cline stderr: ${errorOutput}`);
@@ -180,23 +201,43 @@ class ClineCLIExecutor {
       });
 
       clineProcess.on('error', (error) => {
+        clearTimeout(timeout);
         reject(new Error(`Cline execution failed: ${error.message}`));
       });
     });
   }
 
   /**
-   * Parse Cline output (minimal processing since Cline provides clean completion output)
+   * Parse JSON output from Cline to extract completion_result
    */
-  parseOutput(output) {
+  parseJSONOutput(output) {
     core.debug(`Cline raw output: ${output.length} chars`);
     
-    // Cline already provides clean output from completion response
-    const trimmedOutput = output.trim();
-    
-    core.debug(`Cline processed output: ${trimmedOutput.length} chars`);
-    
-    return trimmedOutput;
+    try {
+      // Split by lines and find JSON objects
+      const lines = output.split('\n');
+      for (const line of lines) {
+        if (line.trim().startsWith('{')) {
+          try {
+            const jsonObj = JSON.parse(line.trim());
+            if (jsonObj.say === 'completion_result') {
+              core.info('Found completion_result in JSON output');
+              return jsonObj.text || 'No text in completion result';
+            }
+          } catch (e) {
+            // Skip invalid JSON lines
+            continue;
+          }
+        }
+      }
+      
+      // If no completion_result found, return raw output
+      core.warning('No completion_result found in JSON output, returning raw output');
+      return output.trim();
+    } catch (error) {
+      core.warning(`Failed to parse JSON output: ${error.message}`);
+      return output.trim();
+    }
   }
 }
 
