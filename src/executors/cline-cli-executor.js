@@ -1,0 +1,190 @@
+const core = require('@actions/core');
+const { spawn } = require('child_process');
+const { OutputCleaner } = require('../utils/output-cleaner');
+
+/**
+ * Cline CLI executor
+ * Handles Cline-specific instance management and API configuration
+ */
+class ClineCLIExecutor {
+  constructor() {
+    this.outputCleaner = new OutputCleaner();
+    this.clineAddress = null;
+  }
+
+  /**
+   * Execute Cline CLI investigation
+   */
+  async execute(promptContent) {
+    try {
+      core.info('Running Cline CLI investigation...');
+
+      // Test if CLI is available
+      await this.testCLIAvailable();
+
+      // Create new Cline instance and get address
+      await this.createClineInstance();
+
+      // Configure API key
+      await this.configureClineAPI();
+
+      // Execute the prompt
+      const result = await this.executeClinePrompt(promptContent);
+
+      return result || 'Investigation completed, but no output was generated.';
+
+    } catch (error) {
+      throw new Error(`Cline CLI execution failed: ${error.message}`);
+    }
+  }
+
+  /**
+   * Test if Cline CLI is available
+   */
+  async testCLIAvailable() {
+    return new Promise((resolve, reject) => {
+      const testProcess = spawn('cline', ['--version'], { stdio: 'pipe' });
+      
+      testProcess.on('close', (code) => {
+        if (code === 0) {
+          resolve();
+        } else {
+          reject(new Error('Cline CLI not available'));
+        }
+      });
+
+      testProcess.on('error', (error) => {
+        reject(new Error(`Cline CLI test failed: ${error.message}`));
+      });
+    });
+  }
+
+  /**
+   * Create new Cline instance and parse address
+   */
+  async createClineInstance() {
+    return new Promise((resolve, reject) => {
+      core.info('Creating new Cline instance...');
+      
+      const instanceProcess = spawn('cline', ['instance', 'new'], { stdio: 'pipe' });
+      let output = '';
+
+      instanceProcess.stdout.on('data', (data) => {
+        output += data.toString();
+      });
+
+      instanceProcess.stderr.on('data', (data) => {
+        output += data.toString();
+      });
+
+      instanceProcess.on('close', (code) => {
+        if (code === 0) {
+          // Parse address from output (format: "  Address: 127.0.0.1:36733")
+          const addressMatch = output.match(/Address:\s*([0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]+/);
+          if (addressMatch) {
+            this.clineAddress = addressMatch[0].replace('Address:', '').trim();
+            core.info(`Cline instance created at address: ${this.clineAddress}`);
+            resolve();
+          } else {
+            reject(new Error('Failed to parse Cline instance address from output'));
+          }
+        } else {
+          reject(new Error(`Failed to create Cline instance, exit code: ${code}`));
+        }
+      });
+
+      instanceProcess.on('error', (error) => {
+        reject(new Error(`Cline instance creation failed: ${error.message}`));
+      });
+    });
+  }
+
+  /**
+   * Configure Cline API key
+   */
+  async configureClineAPI() {
+    const apiKey = process.env.CLI_AUTH_TOKEN;
+    if (!apiKey) {
+      throw new Error('CLI_AUTH_TOKEN is required for Cline CLI');
+    }
+
+    return new Promise((resolve, reject) => {
+      core.info('Configuring Cline API key...');
+      
+      const configProcess = spawn('cline', [
+        'config', 'set', `open-router-api-key=${apiKey}`,
+        '--address', this.clineAddress,
+        '-v'
+      ], { stdio: 'pipe' });
+
+      configProcess.on('close', (code) => {
+        if (code === 0) {
+          core.info('Cline API key configured successfully');
+          resolve();
+        } else {
+          reject(new Error(`Failed to configure Cline API key, exit code: ${code}`));
+        }
+      });
+
+      configProcess.on('error', (error) => {
+        reject(new Error(`Cline API configuration failed: ${error.message}`));
+      });
+    });
+  }
+
+  /**
+   * Execute Cline prompt and parse JSON output
+   */
+  async executeClinePrompt(promptContent) {
+    return new Promise((resolve, reject) => {
+      core.info('Executing Cline prompt...');
+      
+      const clineProcess = spawn('bash', ['-c', `cline -y "${promptContent}" --mode act ${this.clineAddress} -F json | sed -n '/^{/,$p' | jq -r 'select(.say == "completion_result") | .text' | sed 's/\\\\n/\\n/g'`], {
+        stdio: 'pipe',
+        env: { ...process.env }
+      });
+
+      let output = '';
+      let errorOutput = '';
+
+      clineProcess.stdout.on('data', (data) => {
+        output += data.toString();
+      });
+
+      clineProcess.stderr.on('data', (data) => {
+        errorOutput += data.toString();
+      });
+
+      clineProcess.on('close', (code) => {
+        if (code === 0) {
+          core.info('Cline CLI completed successfully');
+          const result = this.parseOutput(output.trim());
+          resolve(result);
+        } else {
+          core.error(`Cline stderr: ${errorOutput}`);
+          reject(new Error(`Cline CLI exited with code ${code}`));
+        }
+      });
+
+      clineProcess.on('error', (error) => {
+        reject(new Error(`Cline execution failed: ${error.message}`));
+      });
+    });
+  }
+
+  /**
+   * Parse Cline output (minimal processing since Cline provides clean completion output)
+   */
+  parseOutput(output) {
+    core.debug(`Cline raw output: ${output.length} chars`);
+    
+    // Cline already provides clean output from completion response
+    const trimmedOutput = output.trim();
+    
+    core.debug(`Cline processed output: ${trimmedOutput.length} chars`);
+    
+    return trimmedOutput;
+  }
+}
+
+module.exports = { ClineCLIExecutor };
