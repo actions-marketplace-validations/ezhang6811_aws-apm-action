@@ -31,6 +31,9 @@ class ClineCLIExecutor {
       // Execute the prompt
       const result = await this.executeClinePrompt(promptContent);
 
+      // Log global state for debugging
+      await this.logGlobalState();
+
       return result || 'Investigation completed, but no output was generated.';
 
     } catch (error) {
@@ -100,19 +103,14 @@ class ClineCLIExecutor {
   }
 
   /**
-   * Configure Cline API key
+   * Configure Cline to use AWS Bedrock
    */
   async configureClineAPI() {
-    const apiKey = process.env.CLI_AUTH_TOKEN;
-    if (!apiKey) {
-      throw new Error('CLI_AUTH_TOKEN is required for Cline CLI');
-    }
-
     return new Promise((resolve, reject) => {
-      core.info('Configuring Cline API key...');
+      core.info('Configuring Cline to use AWS Bedrock...');
       
       const configProcess = spawn('cline', [
-        'config', 'set', `open-router-api-key=${apiKey}`,
+        'config', 'set', 'act-mode-api-provider=bedrock',
         '--address', this.clineAddress,
         '-v'
       ], { stdio: 'pipe' });
@@ -130,17 +128,17 @@ class ClineCLIExecutor {
 
       configProcess.on('close', (code) => {
         if (code === 0) {
-          core.info('Cline API key configured successfully');
+          core.info('Cline Bedrock configuration successful');
           core.debug(`Config output: ${configOutput}`);
           resolve();
         } else {
           core.error(`Config stderr: ${configError}`);
-          reject(new Error(`Failed to configure Cline API key, exit code: ${code}`));
+          reject(new Error(`Failed to configure Cline Bedrock, exit code: ${code}`));
         }
       });
 
       configProcess.on('error', (error) => {
-        reject(new Error(`Cline API configuration failed: ${error.message}`));
+        reject(new Error(`Cline Bedrock configuration failed: ${error.message}`));
       });
     });
   }
@@ -206,6 +204,27 @@ class ClineCLIExecutor {
         reject(new Error(`Cline execution failed: ${error.message}`));
       });
     });
+  }
+
+  /**
+   * Log Cline global state for debugging
+   */
+  async logGlobalState() {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    
+    try {
+      const globalStatePath = path.join(os.homedir(), '.cline', 'data', 'globalState.json');
+      if (fs.existsSync(globalStatePath)) {
+        const globalState = fs.readFileSync(globalStatePath, 'utf8');
+        core.info(`Cline globalState.json contents: ${globalState}`);
+      } else {
+        core.warning(`globalState.json not found at ${globalStatePath}`);
+      }
+    } catch (error) {
+      core.warning(`Failed to read globalState.json: ${error.message}`);
+    }
   }
 
   /**
